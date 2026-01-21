@@ -1,0 +1,37 @@
+# Catkin
+build/
+devel/
+install/
+logs/
+.catkin_tools/
+.catkin_workspace
+*.pc
+*.log
+
+# ROS / message generation
+msg_gen/
+srv_gen/
+action_gen/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+venv/
+
+# CMake / build systems
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
