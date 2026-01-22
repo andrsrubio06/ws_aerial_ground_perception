@@ -1,0 +1,15 @@
+ROS deps (packages):
+- roscpp, rospy, nodelet, pluginlib, tf, tf2, tf2_ros
+- geometry_msgs, sensor_msgs, nav_msgs, std_msgs, diagnostic_msgs, diagnostic_updater
+- angles
+- kobuki_msgs
+- yocs_controllers, yocs_cmd_vel_mux
+- ecl_* (core, lite, tools, navigation)
+- message_generation, message_runtime (para natnet_ros_cpp)
+
+System deps (apt):
+- libusb-dev
+- libftdi-dev
+- ftdi-eeprom
+- pkg-config
+- yaml-cpp
