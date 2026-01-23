@@ -38,3 +38,14 @@ Thumbs.db
 
 dummie.md
 
+# Local YOLO CPU experiments (keep scripts in repo, ignore artifacts)
+tools/yolo_cpu/.venv_*/
+tools/yolo_cpu/weights/
+tools/yolo_cpu/runs/
+tools/yolo_cpu/logs/
+tools/yolo_cpu/yolov7/
+tools/yolo_cpu/*.pt
+tools/yolo_cpu/*.onnx
+tools/yolo_cpu/*.engine
+tools/yolo_cpu/*.tflite
+tools/yolo_cpu/*.csv
