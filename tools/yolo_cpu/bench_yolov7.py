@@ -10,12 +10,30 @@ import numpy as np
 import torch
 
 
+IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+
+
+def iter_images_from_dir(source: str, loop: bool):
+    src = Path(source)
+    if not src.exists() or not src.is_dir():
+        return None
+    files = [p for p in sorted(src.rglob("*")) if p.suffix.lower() in IMG_EXTS]
+    if not files:
+        raise SystemExit(f"no images found in: {src}")
+    while True:
+        for p in files:
+            img = cv2.imread(str(p))
+            if img is None:
+                continue
+            yield p, img
+        if not loop:
+            break
+
+
 def open_capture(source: str):
     if source.isdigit():
-        cap = cv2.VideoCapture(int(source), cv2.CAP_V4L2)
-    else:
-        cap = cv2.VideoCapture(source, cv2.CAP_GSTREAMER)
-    return cap
+        return cv2.VideoCapture(int(source), cv2.CAP_V4L2)
+    return cv2.VideoCapture(source, cv2.CAP_GSTREAMER)
 
 
 def main():
@@ -31,6 +49,7 @@ def main():
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--fps", type=int, default=0)
+    ap.add_argument("--loop", action="store_true", help="Loop over images when source is a folder")
     ap.add_argument("--show", action="store_true", help="Show preview window")
     ap.add_argument("--yolov7-dir", default="yolov7", help="Path to yolov7 repo")
     args = ap.parse_args()
@@ -48,14 +67,17 @@ def main():
     if not weights.exists():
         raise SystemExit(f"weights not found: {weights}")
 
-    cap = open_capture(args.source)
-    if args.width:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
-    if args.height:
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
-    if args.fps:
-        cap.set(cv2.CAP_PROP_FPS, args.fps)
-    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    image_iter = iter_images_from_dir(args.source, args.loop)
+    cap = None
+    if image_iter is None:
+        cap = open_capture(args.source)
+        if args.width:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+        if args.height:
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+        if args.fps:
+            cap.set(cv2.CAP_PROP_FPS, args.fps)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
     device = torch.device("cpu")
     model = attempt_load(str(weights), map_location=device)
@@ -65,9 +87,15 @@ def main():
 
     # Warmup
     for _ in range(args.warmup):
-        ok, frame = cap.read()
-        if not ok:
-            break
+        if image_iter is not None:
+            try:
+                _, frame = next(image_iter)
+            except StopIteration:
+                break
+        else:
+            ok, frame = cap.read()
+            if not ok:
+                break
         img = letterbox(frame, imgsz, stride=stride)[0]
         img = img[:, :, ::-1].transpose(2, 0, 1)
         img = np.ascontiguousarray(img)
@@ -88,9 +116,15 @@ def main():
             if args.frames and i >= args.frames:
                 break
             t0 = time.perf_counter()
-            ok, frame = cap.read()
-            if not ok:
-                break
+            if image_iter is not None:
+                try:
+                    _, frame = next(image_iter)
+                except StopIteration:
+                    break
+            else:
+                ok, frame = cap.read()
+                if not ok:
+                    break
 
             t_pre0 = time.perf_counter()
             img = letterbox(frame, imgsz, stride=stride)[0]
@@ -125,7 +159,8 @@ def main():
                     break
             i += 1
 
-    cap.release()
+    if cap is not None:
+        cap.release()
     if args.show:
         cv2.destroyAllWindows()
 

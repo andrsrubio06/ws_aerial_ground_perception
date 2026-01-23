@@ -28,5 +28,12 @@ source .venv_yolo7/bin/activate
 python bench_yolov7.py --source 0 --imgsz 320 --weights weights/yolov7-tiny.pt --csv logs/yolov7_cpu.csv
 ```
 
-If you prefer, you can also use `.venv_ultra` for YOLOv8/11.
+## Using an image folder
+Pass a folder path to `--source` and it will iterate over images.
+```
+python bench_yolov8.py --source datasets/office_images --imgsz 320 --csv logs/yolov8_cpu.csv
+python bench_yolov7.py --source datasets/office_images --imgsz 320 --csv logs/yolov7_cpu.csv
+```
+Add `--loop` if you want to repeat the folder.
 
+If you prefer, you can also use `.venv_ultra` for YOLOv8/11.
