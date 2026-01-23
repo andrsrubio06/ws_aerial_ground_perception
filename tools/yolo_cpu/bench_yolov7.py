@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+import argparse
+import csv
+import time
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+import torch
+
+
+def open_capture(source: str):
+    if source.isdigit():
+        cap = cv2.VideoCapture(int(source), cv2.CAP_V4L2)
+    else:
+        cap = cv2.VideoCapture(source, cv2.CAP_GSTREAMER)
+    return cap
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", default="0", help="Camera index (e.g., 0) or GStreamer pipeline")
+    ap.add_argument("--weights", default="weights/yolov7-tiny.pt")
+    ap.add_argument("--imgsz", type=int, default=320)
+    ap.add_argument("--csv", default="logs/yolov7_cpu.csv")
+    ap.add_argument("--warmup", type=int, default=10)
+    ap.add_argument("--frames", type=int, default=0, help="0 = run until camera stops")
+    ap.add_argument("--conf", type=float, default=0.25)
+    ap.add_argument("--iou", type=float, default=0.45)
+    ap.add_argument("--width", type=int, default=0)
+    ap.add_argument("--height", type=int, default=0)
+    ap.add_argument("--fps", type=int, default=0)
+    ap.add_argument("--show", action="store_true", help="Show preview window")
+    ap.add_argument("--yolov7-dir", default="yolov7", help="Path to yolov7 repo")
+    args = ap.parse_args()
+
+    yolov7_dir = Path(args.yolov7_dir).resolve()
+    if not yolov7_dir.exists():
+        raise SystemExit(f"yolov7 repo not found: {yolov7_dir}")
+    sys.path.insert(0, str(yolov7_dir))
+
+    from models.experimental import attempt_load
+    from utils.datasets import letterbox
+    from utils.general import check_img_size, non_max_suppression
+
+    weights = Path(args.weights)
+    if not weights.exists():
+        raise SystemExit(f"weights not found: {weights}")
+
+    cap = open_capture(args.source)
+    if args.width:
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
+    if args.height:
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.height)
+    if args.fps:
+        cap.set(cv2.CAP_PROP_FPS, args.fps)
+    cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    device = torch.device("cpu")
+    model = attempt_load(str(weights), map_location=device)
+    model.eval()
+    stride = int(model.stride.max())
+    imgsz = check_img_size(args.imgsz, s=stride)
+
+    # Warmup
+    for _ in range(args.warmup):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        img = letterbox(frame, imgsz, stride=stride)[0]
+        img = img[:, :, ::-1].transpose(2, 0, 1)
+        img = np.ascontiguousarray(img)
+        img = torch.from_numpy(img).to(device).float() / 255.0
+        if img.ndimension() == 3:
+            img = img.unsqueeze(0)
+        _ = model(img)[0]
+
+    csv_path = Path(args.csv)
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with csv_path.open("w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["frame", "t_ms", "pre_ms", "infer_ms", "nms_ms", "latency_ms", "fps_inst", "fps_avg"])
+        t_start = time.perf_counter()
+        i = 0
+        while True:
+            if args.frames and i >= args.frames:
+                break
+            t0 = time.perf_counter()
+            ok, frame = cap.read()
+            if not ok:
+                break
+
+            t_pre0 = time.perf_counter()
+            img = letterbox(frame, imgsz, stride=stride)[0]
+            img = img[:, :, ::-1].transpose(2, 0, 1)
+            img = np.ascontiguousarray(img)
+            img = torch.from_numpy(img).to(device).float() / 255.0
+            if img.ndimension() == 3:
+                img = img.unsqueeze(0)
+            t_pre1 = time.perf_counter()
+
+            t_inf0 = time.perf_counter()
+            pred = model(img)[0]
+            t_inf1 = time.perf_counter()
+
+            t_nms0 = time.perf_counter()
+            _ = non_max_suppression(pred, args.conf, args.iou)
+            t_nms1 = time.perf_counter()
+
+            t1 = time.perf_counter()
+
+            pre_ms = (t_pre1 - t_pre0) * 1000.0
+            inf_ms = (t_inf1 - t_inf0) * 1000.0
+            nms_ms = (t_nms1 - t_nms0) * 1000.0
+            latency = (t1 - t0) * 1000.0
+            fps_inst = 1.0 / (t1 - t0)
+            fps_avg = (i + 1) / (t1 - t_start)
+            w.writerow([i, (t1 - t_start) * 1000.0, pre_ms, inf_ms, nms_ms, latency, fps_inst, fps_avg])
+
+            if args.show:
+                cv2.imshow("yolov7_cpu", frame)
+                if cv2.waitKey(1) & 0xFF == 27:
+                    break
+            i += 1
+
+    cap.release()
+    if args.show:
+        cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()
