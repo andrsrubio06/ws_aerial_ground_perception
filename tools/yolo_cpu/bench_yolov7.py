@@ -11,10 +11,13 @@ import torch
 
 
 IMG_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
+BASE_DIR = Path(__file__).resolve().parent
 
 
 def iter_images_from_dir(source: str, loop: bool):
     src = Path(source)
+    if not src.is_absolute():
+        src = BASE_DIR / src
     if not src.exists() or not src.is_dir():
         return None
     files = [p for p in sorted(src.rglob("*")) if p.suffix.lower() in IMG_EXTS]
@@ -30,10 +33,35 @@ def iter_images_from_dir(source: str, loop: bool):
             break
 
 
-def open_capture(source: str):
+def open_capture(source: str, backend: str):
     if source.isdigit():
-        return cv2.VideoCapture(int(source), cv2.CAP_V4L2)
-    return cv2.VideoCapture(source, cv2.CAP_GSTREAMER)
+        idx = int(source)
+        if backend == "v4l2":
+            return cv2.VideoCapture(idx, cv2.CAP_V4L2)
+        if backend == "gstreamer":
+            return cv2.VideoCapture(idx, cv2.CAP_GSTREAMER)
+        if backend == "any":
+            return cv2.VideoCapture(idx)
+        # auto
+        cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(idx)
+        return cap
+    if backend == "gstreamer" or backend == "auto":
+        cap = cv2.VideoCapture(source, cv2.CAP_GSTREAMER)
+        if cap.isOpened():
+            return cap
+    return cv2.VideoCapture(source)
+
+
+def read_frame(cap, retries=20, delay=0.05):
+    for _ in range(retries):
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            return True, frame
+        time.sleep(delay)
+    return False, None
 
 
 def main():
@@ -49,12 +77,24 @@ def main():
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--fps", type=int, default=0)
+    ap.add_argument("--backend", default="auto", choices=["auto", "v4l2", "gstreamer", "any"])
     ap.add_argument("--loop", action="store_true", help="Loop over images when source is a folder")
     ap.add_argument("--show", action="store_true", help="Show preview window")
+    ap.add_argument("--debug", action="store_true", help="Print capture diagnostics")
     ap.add_argument("--yolov7-dir", default="yolov7", help="Path to yolov7 repo")
     args = ap.parse_args()
 
-    yolov7_dir = Path(args.yolov7_dir).resolve()
+    def dprint(msg):
+        if args.debug:
+            print(f"[debug] {msg}", flush=True)
+
+    dprint(f"cwd={Path.cwd()}")
+    dprint(f"base_dir={BASE_DIR}")
+    dprint(f"source={args.source} backend={args.backend} frames={args.frames} warmup={args.warmup}")
+
+    yolov7_dir = Path(args.yolov7_dir)
+    if not yolov7_dir.is_absolute():
+        yolov7_dir = (BASE_DIR / yolov7_dir).resolve()
     if not yolov7_dir.exists():
         raise SystemExit(f"yolov7 repo not found: {yolov7_dir}")
     sys.path.insert(0, str(yolov7_dir))
@@ -64,13 +104,19 @@ def main():
     from utils.general import check_img_size, non_max_suppression
 
     weights = Path(args.weights)
+    if not weights.is_absolute():
+        weights = BASE_DIR / weights
     if not weights.exists():
         raise SystemExit(f"weights not found: {weights}")
+    dprint(f"weights={weights}")
 
-    image_iter = iter_images_from_dir(args.source, args.loop)
+    image_iter = None if args.source.isdigit() else iter_images_from_dir(args.source, args.loop)
+    dprint(f"image_mode={image_iter is not None}")
     cap = None
     if image_iter is None:
-        cap = open_capture(args.source)
+        cap = open_capture(args.source, args.backend)
+        if not cap.isOpened():
+            raise SystemExit("camera open failed (try --source 1 or --backend any)")
         if args.width:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.width)
         if args.height:
@@ -78,6 +124,13 @@ def main():
         if args.fps:
             cap.set(cv2.CAP_PROP_FPS, args.fps)
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        backend = int(cap.get(cv2.CAP_PROP_BACKEND))
+        w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fps = cap.get(cv2.CAP_PROP_FPS)
+        dprint(f"cap backend={backend} size={w}x{h} fps={fps}")
+        ok_probe, frame_probe = read_frame(cap, retries=3, delay=0.05)
+        dprint(f"probe read ok={ok_probe} shape={getattr(frame_probe, 'shape', None)}")
 
     device = torch.device("cpu")
     model = attempt_load(str(weights), map_location=device)
@@ -86,6 +139,7 @@ def main():
     imgsz = check_img_size(args.imgsz, s=stride)
 
     # Warmup
+    dprint("warmup start")
     for _ in range(args.warmup):
         if image_iter is not None:
             try:
@@ -93,9 +147,9 @@ def main():
             except StopIteration:
                 break
         else:
-            ok, frame = cap.read()
+            ok, frame = read_frame(cap)
             if not ok:
-                break
+                raise SystemExit("no frames from camera during warmup (try --source 1 or --backend any)")
         img = letterbox(frame, imgsz, stride=stride)[0]
         img = img[:, :, ::-1].transpose(2, 0, 1)
         img = np.ascontiguousarray(img)
@@ -103,9 +157,13 @@ def main():
         if img.ndimension() == 3:
             img = img.unsqueeze(0)
         _ = model(img)[0]
+    dprint("warmup done")
 
     csv_path = Path(args.csv)
+    if not csv_path.is_absolute():
+        csv_path = BASE_DIR / csv_path
     csv_path.parent.mkdir(parents=True, exist_ok=True)
+    dprint(f"csv_path={csv_path}")
 
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
@@ -122,8 +180,10 @@ def main():
                 except StopIteration:
                     break
             else:
-                ok, frame = cap.read()
+                ok, frame = read_frame(cap)
                 if not ok:
+                    if i == 0:
+                        raise SystemExit("no frames from camera (try --source 1 or --backend any)")
                     break
 
             t_pre0 = time.perf_counter()
@@ -152,12 +212,16 @@ def main():
             fps_inst = 1.0 / (t1 - t0)
             fps_avg = (i + 1) / (t1 - t_start)
             w.writerow([i, (t1 - t_start) * 1000.0, pre_ms, inf_ms, nms_ms, latency, fps_inst, fps_avg])
+            f.flush()
+            if args.debug and i < 3:
+                dprint(f"wrote frame {i} latency_ms={latency:.2f}")
 
             if args.show:
                 cv2.imshow("yolov7_cpu", frame)
                 if cv2.waitKey(1) & 0xFF == 27:
                     break
             i += 1
+        dprint(f"frames_written={i}")
 
     if cap is not None:
         cap.release()
