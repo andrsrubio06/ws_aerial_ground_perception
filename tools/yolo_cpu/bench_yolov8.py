@@ -3,6 +3,7 @@ import argparse
 import csv
 import time
 from pathlib import Path
+import os
 
 import cv2
 from ultralytics import YOLO
@@ -70,6 +71,7 @@ def main():
     ap.add_argument("--csv", default="logs/yolov8_cpu.csv")
     ap.add_argument("--warmup", type=int, default=10)
     ap.add_argument("--frames", type=int, default=0, help="0 = run until camera stops")
+    ap.add_argument("--track-iou", type=float, default=0.5, help="IoU threshold for temporal match ratio")
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--fps", type=int, default=0)
@@ -117,6 +119,7 @@ def main():
         dprint(f"probe read ok={ok_probe} shape={getattr(frame_probe, 'shape', None)}")
 
     model = YOLO(str(weights))
+    cpu_cores = os.cpu_count() or 1
 
     # Warmup
     dprint("warmup start")
@@ -139,15 +142,46 @@ def main():
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     dprint(f"csv_path={csv_path}")
 
+    def box_iou_xyxy(a, b):
+        ax1, ay1, ax2, ay2 = a
+        bx1, by1, bx2, by2 = b
+        inter_x1 = max(ax1, bx1)
+        inter_y1 = max(ay1, by1)
+        inter_x2 = min(ax2, bx2)
+        inter_y2 = min(ay2, by2)
+        inter_w = max(0.0, inter_x2 - inter_x1)
+        inter_h = max(0.0, inter_y2 - inter_y1)
+        inter = inter_w * inter_h
+        area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+        union = area_a + area_b - inter
+        return inter / union if union > 0.0 else 0.0
+
+    prev_dets = []
+
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["frame", "t_ms", "latency_ms", "fps_inst", "fps_avg"])
+        w.writerow([
+            "frame",
+            "t_ms",
+            "pre_ms",
+            "infer_ms",
+            "post_ms",
+            "latency_ms",
+            "fps_inst",
+            "fps_avg",
+            "det_count",
+            "det_mean_conf",
+            "match_ratio",
+            "cpu_pct",
+        ])
         t_start = time.perf_counter()
         i = 0
         while True:
             if args.frames and i >= args.frames:
                 break
             t0 = time.perf_counter()
+            cpu0 = time.process_time()
             if image_iter is not None:
                 try:
                     _, frame = next(image_iter)
@@ -159,13 +193,74 @@ def main():
                     if i == 0:
                         raise SystemExit("no frames from camera (try --source 1 or --backend any)")
                     break
-            _ = model.predict(frame, imgsz=args.imgsz, device="cpu", verbose=False)
+            results = model.predict(frame, imgsz=args.imgsz, device="cpu", verbose=False)
             t1 = time.perf_counter()
+            cpu1 = time.process_time()
 
             latency = (t1 - t0) * 1000.0
             fps_inst = 1.0 / (t1 - t0)
             fps_avg = (i + 1) / (t1 - t_start)
-            w.writerow([i, (t1 - t_start) * 1000.0, latency, fps_inst, fps_avg])
+            cpu_pct = ((cpu1 - cpu0) / (t1 - t0)) * 100.0 / cpu_cores
+
+            pre_ms = None
+            infer_ms = None
+            post_ms = None
+            det_count = 0
+            det_mean_conf = 0.0
+            match_ratio = 0.0
+            cur_dets = []
+
+            if results:
+                r0 = results[0]
+                if hasattr(r0, "speed") and isinstance(r0.speed, dict):
+                    pre_ms = float(r0.speed.get("preprocess", 0.0))
+                    infer_ms = float(r0.speed.get("inference", 0.0))
+                    post_ms = float(r0.speed.get("postprocess", 0.0))
+                boxes = getattr(r0, "boxes", None)
+                if boxes is not None and boxes.xyxy is not None:
+                    xyxy = boxes.xyxy.cpu().numpy()
+                    conf = boxes.conf.cpu().numpy() if boxes.conf is not None else None
+                    cls = boxes.cls.cpu().numpy().astype(int) if boxes.cls is not None else None
+                    det_count = int(xyxy.shape[0])
+                    if det_count > 0:
+                        if conf is not None:
+                            det_mean_conf = float(conf.mean())
+                        for idx in range(det_count):
+                            c = int(cls[idx]) if cls is not None else -1
+                            x1, y1, x2, y2 = xyxy[idx].tolist()
+                            cur_dets.append((c, (x1, y1, x2, y2)))
+                        matches = 0
+                        used_prev = set()
+                        for c, box in cur_dets:
+                            best_j = None
+                            best_iou = 0.0
+                            for j, (pc, pbox) in enumerate(prev_dets):
+                                if j in used_prev or pc != c:
+                                    continue
+                                iou = box_iou_xyxy(box, pbox)
+                                if iou > best_iou:
+                                    best_iou = iou
+                                    best_j = j
+                            if best_j is not None and best_iou >= args.track_iou:
+                                matches += 1
+                                used_prev.add(best_j)
+                        match_ratio = matches / max(det_count, 1)
+            prev_dets = cur_dets
+
+            w.writerow([
+                i,
+                (t1 - t_start) * 1000.0,
+                pre_ms,
+                infer_ms,
+                post_ms,
+                latency,
+                fps_inst,
+                fps_avg,
+                det_count,
+                det_mean_conf,
+                match_ratio,
+                cpu_pct,
+            ])
             f.flush()
             if args.debug and i < 3:
                 dprint(f"wrote frame {i} latency_ms={latency:.2f}")

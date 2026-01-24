@@ -4,6 +4,7 @@ import csv
 import time
 from pathlib import Path
 import sys
+import os
 
 import cv2
 import numpy as np
@@ -75,6 +76,7 @@ def main():
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--iou", type=float, default=0.45)
     ap.add_argument("--max-det", type=int, default=300)
+    ap.add_argument("--track-iou", type=float, default=0.5, help="IoU threshold for temporal match ratio")
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--fps", type=int, default=0)
@@ -139,6 +141,7 @@ def main():
     torch.set_grad_enabled(False)
     stride = int(model.stride.max())
     imgsz = check_img_size(args.imgsz, s=stride)
+    cpu_cores = os.cpu_count() or 1
 
     # Warmup
     dprint("warmup start")
@@ -168,15 +171,47 @@ def main():
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     dprint(f"csv_path={csv_path}")
 
+    def box_iou_xyxy(a, b):
+        # a: (4,), b: (4,)
+        ax1, ay1, ax2, ay2 = a
+        bx1, by1, bx2, by2 = b
+        inter_x1 = max(ax1, bx1)
+        inter_y1 = max(ay1, by1)
+        inter_x2 = min(ax2, bx2)
+        inter_y2 = min(ay2, by2)
+        inter_w = max(0.0, inter_x2 - inter_x1)
+        inter_h = max(0.0, inter_y2 - inter_y1)
+        inter = inter_w * inter_h
+        area_a = max(0.0, ax2 - ax1) * max(0.0, ay2 - ay1)
+        area_b = max(0.0, bx2 - bx1) * max(0.0, by2 - by1)
+        union = area_a + area_b - inter
+        return inter / union if union > 0.0 else 0.0
+
+    prev_dets = []
+
     with csv_path.open("w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["frame", "t_ms", "pre_ms", "infer_ms", "nms_ms", "latency_ms", "fps_inst", "fps_avg"])
+        w.writerow([
+            "frame",
+            "t_ms",
+            "pre_ms",
+            "infer_ms",
+            "nms_ms",
+            "latency_ms",
+            "fps_inst",
+            "fps_avg",
+            "det_count",
+            "det_mean_conf",
+            "match_ratio",
+            "cpu_pct",
+        ])
         t_start = time.perf_counter()
         i = 0
         while True:
             if args.frames and i >= args.frames:
                 break
             t0 = time.perf_counter()
+            cpu0 = time.process_time()
             if image_iter is not None:
                 try:
                     _, frame = next(image_iter)
@@ -205,7 +240,7 @@ def main():
 
             t_nms0 = time.perf_counter()
             try:
-                _ = non_max_suppression(pred, args.conf, args.iou, max_det=args.max_det)
+                dets = non_max_suppression(pred, args.conf, args.iou, max_det=args.max_det)
             except TypeError:
                 dets = non_max_suppression(pred, args.conf, args.iou)
                 if args.max_det and dets:
@@ -213,6 +248,7 @@ def main():
             t_nms1 = time.perf_counter()
 
             t1 = time.perf_counter()
+            cpu1 = time.process_time()
 
             pre_ms = (t_pre1 - t_pre0) * 1000.0
             inf_ms = (t_inf1 - t_inf0) * 1000.0
@@ -220,7 +256,54 @@ def main():
             latency = (t1 - t0) * 1000.0
             fps_inst = 1.0 / (t1 - t0)
             fps_avg = (i + 1) / (t1 - t_start)
-            w.writerow([i, (t1 - t_start) * 1000.0, pre_ms, inf_ms, nms_ms, latency, fps_inst, fps_avg])
+            cpu_pct = ((cpu1 - cpu0) / (t1 - t0)) * 100.0 / cpu_cores
+
+            det_count = 0
+            det_mean_conf = 0.0
+            match_ratio = 0.0
+            cur_dets = []
+            if dets:
+                det = dets[0]
+                det_count = int(det.shape[0])
+                if det_count > 0:
+                    det_mean_conf = float(det[:, 4].mean().item())
+                    # Prepare current dets list for matching
+                    for row in det:
+                        x1, y1, x2, y2, conf, cls = row.tolist()
+                        cur_dets.append((int(cls), (x1, y1, x2, y2)))
+                    # Match to previous
+                    matches = 0
+                    used_prev = set()
+                    for cls, box in cur_dets:
+                        best_j = None
+                        best_iou = 0.0
+                        for j, (pcls, pbox) in enumerate(prev_dets):
+                            if j in used_prev or pcls != cls:
+                                continue
+                            iou = box_iou_xyxy(box, pbox)
+                            if iou > best_iou:
+                                best_iou = iou
+                                best_j = j
+                        if best_j is not None and best_iou >= args.track_iou:
+                            matches += 1
+                            used_prev.add(best_j)
+                    match_ratio = matches / max(det_count, 1)
+            prev_dets = cur_dets
+
+            w.writerow([
+                i,
+                (t1 - t_start) * 1000.0,
+                pre_ms,
+                inf_ms,
+                nms_ms,
+                latency,
+                fps_inst,
+                fps_avg,
+                det_count,
+                det_mean_conf,
+                match_ratio,
+                cpu_pct,
+            ])
             f.flush()
             if args.debug and i < 3:
                 dprint(f"wrote frame {i} latency_ms={latency:.2f}")
