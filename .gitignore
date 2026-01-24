@@ -47,6 +47,7 @@ tools/yolo_cpu/datasets/
 tools/yolo_cpu/data/
 tools/yolo_cpu/plots/*
 !tools/yolo_cpu/plots/summary_bars.png
+tools/yolo_cpu/videos/
 tools/yolo_cpu/yolov7/
 tools/yolo_cpu/*.pt
 tools/yolo_cpu/*.zip
