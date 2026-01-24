@@ -74,6 +74,7 @@ def main():
     ap.add_argument("--frames", type=int, default=0, help="0 = run until camera stops")
     ap.add_argument("--conf", type=float, default=0.25)
     ap.add_argument("--iou", type=float, default=0.45)
+    ap.add_argument("--max-det", type=int, default=300)
     ap.add_argument("--width", type=int, default=0)
     ap.add_argument("--height", type=int, default=0)
     ap.add_argument("--fps", type=int, default=0)
@@ -135,6 +136,7 @@ def main():
     device = torch.device("cpu")
     model = attempt_load(str(weights), map_location=device)
     model.eval()
+    torch.set_grad_enabled(False)
     stride = int(model.stride.max())
     imgsz = check_img_size(args.imgsz, s=stride)
 
@@ -156,7 +158,8 @@ def main():
         img = torch.from_numpy(img).to(device).float() / 255.0
         if img.ndimension() == 3:
             img = img.unsqueeze(0)
-        _ = model(img)[0]
+        with torch.no_grad():
+            _ = model(img)[0]
     dprint("warmup done")
 
     csv_path = Path(args.csv)
@@ -196,11 +199,17 @@ def main():
             t_pre1 = time.perf_counter()
 
             t_inf0 = time.perf_counter()
-            pred = model(img)[0]
+            with torch.no_grad():
+                pred = model(img)[0]
             t_inf1 = time.perf_counter()
 
             t_nms0 = time.perf_counter()
-            _ = non_max_suppression(pred, args.conf, args.iou)
+            try:
+                _ = non_max_suppression(pred, args.conf, args.iou, max_det=args.max_det)
+            except TypeError:
+                dets = non_max_suppression(pred, args.conf, args.iou)
+                if args.max_det and dets:
+                    dets = [d[: args.max_det] for d in dets]
             t_nms1 = time.perf_counter()
 
             t1 = time.perf_counter()
