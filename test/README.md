@@ -59,17 +59,17 @@ python3 test/scripts/fusion.py
 
 This outputs `/object/pose` and writes CSV to `test/output/fusion.csv`.
 
-## 4) UGV navigation (autonomous)
+## 4) UGV viewpoints (autonomous orbit)
 
-Terminal D (UGV navigation):
+Terminal D (UGV orbit):
 
 ```bash
 source /opt/ros/noetic/setup.bash
 set -a; source test/.env; set +a
-python3 test/scripts/ugv_nav_pf.py
+python3 test/scripts/ugv_viewpoint_orbit.py
 ```
 
-This publishes to `/kobuki_node_KobukiNodelet/commands/velocity` by default.
+This publishes to `/kobuki_node_KobukiNodelet/commands/velocity` by default, and orbits the object\n+to collect multiple viewpoints (not go-to-goal).
 
 ## 5) UAV follow UGV (autonomous)
 
