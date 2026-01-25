@@ -74,6 +74,21 @@ python3 test/scripts/multiview_triangulation.py
 
 This publishes `/object/pose` and writes `test/output/triangulation.csv`.
 
+## 3c) Calibrate camera extrinsics (depth‑based)
+
+If you have a depth camera (Xtion) and the object has an OptiTrack rigid body,
+you can estimate `UGV_T_BODY_CAM` and `UGV_Q_BODY_CAM` automatically.
+
+Terminal C3 (calibration):
+
+```bash
+source /opt/ros/noetic/setup.bash
+set -a; source test/.env; set +a
+python3 test/scripts/calib_extrinsics_depth.py
+```
+
+It writes results to `test/output/extrinsics_ugv.txt`.
+
 ## 4) UGV viewpoints (autonomous orbit)
 
 Terminal D (UGV orbit):
