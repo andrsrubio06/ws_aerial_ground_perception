@@ -253,6 +253,8 @@ def run_yolov7(args):
     stride = int(model.stride.max())
     imgsz = check_img_size(args.imgsz, s=stride)
     names = model.names if hasattr(model, "names") else {}
+    if isinstance(names, list):
+        names = {i: n for i, n in enumerate(names)}
 
     cap = cv2.VideoCapture(str(video))
     if not cap.isOpened():
