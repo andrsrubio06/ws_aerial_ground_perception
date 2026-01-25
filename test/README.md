@@ -59,6 +59,21 @@ python3 test/scripts/fusion.py
 
 This outputs `/object/pose` and writes CSV to `test/output/fusion.csv`.
 
+## 3b) Multi‑view triangulation (recommended)
+
+If the UGV moves around the object, you can estimate XYZ from multiple views
+over time (even if UAV detections are sparse).
+
+Terminal C2 (triangulation):
+
+```bash
+source /opt/ros/noetic/setup.bash
+set -a; source test/.env; set +a
+python3 test/scripts/multiview_triangulation.py
+```
+
+This publishes `/object/pose` and writes `test/output/triangulation.csv`.
+
 ## 4) UGV viewpoints (autonomous orbit)
 
 Terminal D (UGV orbit):
