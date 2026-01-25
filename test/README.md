@@ -59,6 +59,30 @@ python3 test/scripts/fusion.py
 
 This outputs `/object/pose` and writes CSV to `test/output/fusion.csv`.
 
+## 4) UGV navigation (autonomous)
+
+Terminal D (UGV navigation):
+
+```bash
+source /opt/ros/noetic/setup.bash
+set -a; source test/.env; set +a
+python3 test/scripts/ugv_nav_pf.py
+```
+
+This publishes to `/kobuki_node_KobukiNodelet/commands/velocity` by default.
+
+## 5) UAV follow UGV (autonomous)
+
+Terminal E (UAV follow):
+
+```bash
+source /opt/ros/noetic/setup.bash
+set -a; source test/.env; set +a
+python3 test/scripts/uav_follow_ugv.py
+```
+
+This publishes to `/tello/cmd_vel` by default. Change `UAV_CMD_VEL_TOPIC` if needed.
+
 ## Notes
 
 - `*_T_BODY_CAM` and `*_Q_BODY_CAM` should be updated once you measure camera offsets.
