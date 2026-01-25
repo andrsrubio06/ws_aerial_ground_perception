@@ -47,6 +47,17 @@ python3 test/scripts/ugv_detect.py
 
 Both publish `PoseStamped` to `/uav/detection_pose` and `/ugv/detection_pose` (configurable in env).
 
+## 2b) One‑command launcher
+
+```bash
+source /opt/ros/noetic/setup.bash
+source ~/ws_aerial_ground_perception/tools/yolo_cpu/.venv_yolo8/bin/activate
+set -a; source test/.env; set +a
+python3 test/scripts/run_perception.py
+```
+
+Use env toggles to enable/disable nodes (see `PERCEPT_RUN_*` in `.env`).
+
 ## 3) Run fusion
 
 Terminal C (fusion):
@@ -88,6 +99,19 @@ python3 test/scripts/calib_extrinsics_depth.py
 ```
 
 It writes results to `test/output/extrinsics_ugv.txt`.
+
+## 6) Record video from Xtion (ROS topic)
+
+```bash
+source /opt/ros/noetic/setup.bash
+python3 test/scripts/ros_record_video.py --topic /rgb/image --out test/output/ugv_xtion.mp4 --seconds 20 --fps 30
+```
+
+## 7) Train on GPU machine
+
+```bash
+python3 test/scripts/train_yolo.py --data /path/to/data.yaml --weights yolov8n.pt --epochs 50 --imgsz 640 --device 0
+```
 
 ## 4) UGV viewpoints (autonomous orbit)
 
