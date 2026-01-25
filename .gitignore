@@ -37,6 +37,8 @@ Makefile
 Thumbs.db
 
 dummie.md
+test/.env
+test/output/
 
 # Local YOLO CPU experiments (keep scripts in repo, ignore artifacts)
 tools/yolo_cpu/.venv_*/
