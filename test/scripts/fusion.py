@@ -2,10 +2,12 @@
 """Fuse UAV/UGV detections into a world estimate using OptiTrack poses."""
 import os
 import time
+import math
 from pathlib import Path
 
 import numpy as np
 import rospy
+from std_msgs.msg import Bool
 from geometry_msgs.msg import PoseStamped
 
 from common import env_default, get_param, open_csv
@@ -79,6 +81,8 @@ def main():
     ugv_det_topic = env_default("UGV_DET_TOPIC", "/ugv/detection_pose")
     out_topic = env_default("FUSION_OUT_TOPIC", "/object/pose")
     csv_path = env_default("FUSION_OUT_CSV", "test/output/fusion.csv")
+    success_topic = env_default("FUSION_SUCCESS_TOPIC", "/fusion/success")
+    gt_topic = env_default("FUSION_GT_POSE_TOPIC", "")
 
     uav_pose_topic = get_param(rospy, "~uav_pose_topic", uav_pose_topic)
     ugv_pose_topic = get_param(rospy, "~ugv_pose_topic", ugv_pose_topic)
@@ -86,9 +90,15 @@ def main():
     ugv_det_topic = get_param(rospy, "~ugv_det_topic", ugv_det_topic)
     out_topic = get_param(rospy, "~out_topic", out_topic)
     csv_path = get_param(rospy, "~out_csv", csv_path)
+    success_topic = get_param(rospy, "~success_topic", success_topic)
+    gt_topic = get_param(rospy, "~gt_pose_topic", gt_topic)
 
     unit_depth = float(env_default("DET_UNIT_DEPTH", "1.0"))
     max_age = float(env_default("FUSION_MAX_AGE", "0.5"))
+    gt_thresh = float(env_default("FUSION_GT_THRESH", "0.2"))
+    err_thresh = float(env_default("FUSION_ERR_THRESH", "0.2"))
+    success_streak = int(env_default("FUSION_SUCCESS_STREAK", "5"))
+    ugv_filter_radius = float(env_default("FUSION_UGV_FILTER_RADIUS", "0.0"))
 
     # Camera->body transforms (defaults identity)
     uav_t = parse_vec(env_default("UAV_T_BODY_CAM", "0,0,0"), 3)
@@ -108,6 +118,7 @@ def main():
         "ugv_pose": None,
         "uav_det": None,
         "ugv_det": None,
+        "gt_pose": None,
     }
 
     def cb_uav_pose(msg):
@@ -122,8 +133,13 @@ def main():
     def cb_ugv_det(msg):
         latest["ugv_det"] = msg
 
+    def cb_gt_pose(msg):
+        latest["gt_pose"] = msg
+
     pub = rospy.Publisher(out_topic, PoseStamped, queue_size=5)
+    success_pub = rospy.Publisher(success_topic, Bool, queue_size=1, latch=True)
     csv_f, csv_w = open_csv(csv_path, ["t", "x", "y", "z", "method", "err"])
+    streak = {"count": 0}
 
     def tick(event):
         now = rospy.Time.now().to_sec()
@@ -189,6 +205,16 @@ def main():
         if world_pt is None:
             return
 
+        if ugv_filter_radius > 0.0:
+            ugv_pos = ugv_pose.pose.position
+            d_ugv = math.sqrt(
+                (world_pt[0] - ugv_pos.x) ** 2 +
+                (world_pt[1] - ugv_pos.y) ** 2 +
+                (world_pt[2] - ugv_pos.z) ** 2
+            )
+            if d_ugv < ugv_filter_radius:
+                return
+
         out = PoseStamped()
         out.header.stamp = rospy.Time.now()
         out.header.frame_id = "world"
@@ -200,10 +226,33 @@ def main():
         csv_w.writerow([out.header.stamp.to_sec(), f"{world_pt[0]:.4f}", f"{world_pt[1]:.4f}", f"{world_pt[2]:.4f}", method, f"{err:.4f}"])
         csv_f.flush()
 
+        # success criteria (prefer GT if available)
+        success = False
+        gt_pose = latest["gt_pose"]
+        if gt_pose is not None:
+            gt = gt_pose.pose.position
+            gt_err = math.sqrt(
+                (world_pt[0] - gt.x) ** 2 +
+                (world_pt[1] - gt.y) ** 2 +
+                (world_pt[2] - gt.z) ** 2
+            )
+            success = gt_err <= gt_thresh
+        else:
+            success = err <= err_thresh
+
+        if success:
+            streak["count"] += 1
+        else:
+            streak["count"] = 0
+
+        success_pub.publish(Bool(streak["count"] >= success_streak))
+
     rospy.Subscriber(uav_pose_topic, PoseStamped, cb_uav_pose, queue_size=1)
     rospy.Subscriber(ugv_pose_topic, PoseStamped, cb_ugv_pose, queue_size=1)
     rospy.Subscriber(uav_det_topic, PoseStamped, cb_uav_det, queue_size=1)
     rospy.Subscriber(ugv_det_topic, PoseStamped, cb_ugv_det, queue_size=1)
+    if gt_topic:
+        rospy.Subscriber(gt_topic, PoseStamped, cb_gt_pose, queue_size=1)
 
     rate_hz = float(env_default("FUSION_RATE", "10"))
     rospy.Timer(rospy.Duration(1.0 / rate_hz), tick)

@@ -6,6 +6,7 @@ Publishes cmd_vel for the Tello to hover above the UGV at a target height.
 import math
 import rospy
 from geometry_msgs.msg import PoseStamped, Twist
+from std_msgs.msg import Empty, Bool
 
 from common import env_default, get_param
 
@@ -26,10 +27,16 @@ class UavFollower:
         self.uav_pose_topic = env_default("UAV_POSE_TOPIC", "/optitrack/uav/pose")
         self.ugv_pose_topic = env_default("UGV_POSE_TOPIC", "/optitrack/ugv/pose")
         self.cmd_topic = env_default("UAV_CMD_VEL_TOPIC", "/tello/cmd_vel")
+        self.takeoff_topic = env_default("UAV_TAKEOFF_TOPIC", "/tello/takeoff")
+        self.land_topic = env_default("UAV_LAND_TOPIC", "/tello/land")
+        self.success_topic = env_default("UAV_SUCCESS_TOPIC", "/fusion/success")
 
         self.uav_pose_topic = get_param(rospy, "~uav_pose_topic", self.uav_pose_topic)
         self.ugv_pose_topic = get_param(rospy, "~ugv_pose_topic", self.ugv_pose_topic)
         self.cmd_topic = get_param(rospy, "~cmd_topic", self.cmd_topic)
+        self.takeoff_topic = get_param(rospy, "~takeoff_topic", self.takeoff_topic)
+        self.land_topic = get_param(rospy, "~land_topic", self.land_topic)
+        self.success_topic = get_param(rospy, "~success_topic", self.success_topic)
 
         self.height = float(env_default("UAV_FOLLOW_Z", "1.0"))
         self.kp_xy = float(env_default("UAV_FOLLOW_KP_XY", "0.6"))
@@ -41,6 +48,9 @@ class UavFollower:
         self.offset_x = float(env_default("UAV_FOLLOW_OFFSET_X", "0.0"))
         self.offset_y = float(env_default("UAV_FOLLOW_OFFSET_Y", "0.0"))
         self.enable = env_default("UAV_FOLLOW_ENABLE", "true").lower() in ("1", "true", "yes")
+        self.auto_takeoff = env_default("UAV_AUTO_TAKEOFF", "false").lower() in ("1", "true", "yes")
+        self.land_on_success = env_default("UAV_LAND_ON_SUCCESS", "false").lower() in ("1", "true", "yes")
+        self.takeoff_delay = float(env_default("UAV_TAKEOFF_DELAY", "1.0"))
         self.max_age = float(env_default("UAV_FOLLOW_MAX_AGE", "0.5"))
         self.rate_hz = float(env_default("UAV_FOLLOW_RATE", "20"))
 
@@ -48,10 +58,17 @@ class UavFollower:
         self.ugv_pose = None
         self.t_uav = 0.0
         self.t_ugv = 0.0
+        self.success = False
+        self.takeoff_sent = False
+        self.land_sent = False
+        self.start_time = rospy.get_time()
 
         self.pub = rospy.Publisher(self.cmd_topic, Twist, queue_size=5)
+        self.pub_takeoff = rospy.Publisher(self.takeoff_topic, Empty, queue_size=1, latch=False)
+        self.pub_land = rospy.Publisher(self.land_topic, Empty, queue_size=1, latch=False)
         rospy.Subscriber(self.uav_pose_topic, PoseStamped, self.cb_uav, queue_size=1)
         rospy.Subscriber(self.ugv_pose_topic, PoseStamped, self.cb_ugv, queue_size=1)
+        rospy.Subscriber(self.success_topic, Bool, self.cb_success, queue_size=1)
 
         rospy.loginfo("UAV follow: uav=%s ugv=%s -> %s", self.uav_pose_topic, self.ugv_pose_topic, self.cmd_topic)
 
@@ -63,15 +80,28 @@ class UavFollower:
         self.ugv_pose = msg
         self.t_ugv = rospy.get_time()
 
+    def cb_success(self, msg: Bool):
+        self.success = bool(msg.data)
+
     def run(self):
         r = rospy.Rate(self.rate_hz)
         while not rospy.is_shutdown():
+            now = rospy.get_time()
+            if self.auto_takeoff and not self.takeoff_sent:
+                if (now - self.start_time) >= self.takeoff_delay:
+                    self.pub_takeoff.publish(Empty())
+                    self.takeoff_sent = True
+
+            if self.land_on_success and self.success and not self.land_sent:
+                self.pub_land.publish(Empty())
+                self.land_sent = True
+                self.enable = False
+
             if not self.enable:
                 self.pub.publish(Twist())
                 r.sleep()
                 continue
 
-            now = rospy.get_time()
             if not self.uav_pose or not self.ugv_pose:
                 r.sleep()
                 continue

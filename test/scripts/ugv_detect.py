@@ -35,6 +35,7 @@ def main():
     imgsz = int(env_default("UGV_IMGSZ", "320"))
     stride = int(env_default("UGV_STRIDE", "2"))
     class_names = parse_class_names(env_default("UGV_CLASSES", "cup"))
+    exclude_names = parse_class_names(env_default("UGV_EXCLUDE_CLASSES", ""))
     unit_depth = float(env_default("UGV_UNIT_DEPTH", "1.0"))
     camera_frame = env_default("UGV_CAMERA_FRAME", "")
 
@@ -101,9 +102,16 @@ def main():
             score = float(confs[i]) if confs is not None else 0.0
             dets.append((xyxy[i].tolist(), score, c))
 
+        name_map = r0.names if hasattr(r0, "names") else {}
+        if isinstance(name_map, list):
+            name_map = {i: n for i, n in enumerate(name_map)}
+
         if class_names:
-            name_map = r0.names if hasattr(r0, "names") else {}
-            dets = [d for d in dets if str(name_map.get(d[2], d[2])) in class_names]
+            include_set = {n.lower() for n in class_names}
+            dets = [d for d in dets if str(name_map.get(d[2], d[2])).lower() in include_set]
+        if exclude_names:
+            exclude_set = {n.lower() for n in exclude_names}
+            dets = [d for d in dets if str(name_map.get(d[2], d[2])).lower() not in exclude_set]
         if not dets:
             return
 

@@ -88,3 +88,9 @@ This publishes to `/tello/cmd_vel` by default. Change `UAV_CMD_VEL_TOPIC` if nee
 - `*_T_BODY_CAM` and `*_Q_BODY_CAM` should be updated once you measure camera offsets.
 - If depth is available, set `UAV_DEPTH_TOPIC` / `UGV_DEPTH_TOPIC`.
 - If no depth, `DET_UNIT_DEPTH` defines the assumed distance for the ray (default 1.0 m).
+- To avoid confusing the Turtlebot with the object, you can:
+  - Filter by class with `UAV_EXCLUDE_CLASSES` / `UGV_EXCLUDE_CLASSES`
+  - Or enable distance filter in fusion with `FUSION_UGV_FILTER_RADIUS` (meters).
+- Auto takeoff/land:
+  - Set `UAV_AUTO_TAKEOFF=true` to send `/tello/takeoff` once.
+  - Set `UAV_LAND_ON_SUCCESS=true` to land on `/fusion/success`.
