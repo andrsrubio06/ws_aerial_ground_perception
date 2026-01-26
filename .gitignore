@@ -37,6 +37,10 @@ Makefile
 Thumbs.db
 
 dummie.md
+rapport_hebdomadaire.md
+State::*
+test/.env
+test/output/
 
 # Local YOLO CPU experiments (keep scripts in repo, ignore artifacts)
 tools/yolo_cpu/.venv_*/

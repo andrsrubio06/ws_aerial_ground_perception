@@ -100,6 +100,8 @@ class TelloNode(tello.Tello):
 #########################################END#######################################    
 
         super(TelloNode, self).__init__(port=9000)
+        # Override default TelloPy address with ROS param
+        self.tello_addr = (self.tello_ip, self.tello_cmd_server_port)
         rospy.loginfo('Connecting to drone @ %s:%d' % self.tello_addr)
         self.connect()
         try:
