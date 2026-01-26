@@ -37,6 +37,8 @@ Makefile
 Thumbs.db
 
 dummie.md
+rapport_hebdomadaire.md
+State::*
 test/.env
 test/output/
 
