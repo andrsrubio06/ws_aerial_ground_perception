@@ -51,6 +51,12 @@ def main():
         cmd_sock.close()
 
     vid_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Allow binding when another process also listens on the same UDP port
+    vid_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        vid_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+    except AttributeError:
+        pass
     vid_sock.bind(('', args.video_port))
     vid_sock.settimeout(1.0)
 
