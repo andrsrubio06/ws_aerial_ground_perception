@@ -60,6 +60,10 @@ def main():
     vid_sock.bind(('', args.video_port))
     vid_sock.settimeout(1.0)
 
+    # Optionally publish raw UDP chunks if frame reassembly yields nothing
+    last_pub = time.time()
+    raw_only = True
+
     # Reassemble frames from Tello H264 packets
     prev_seq_id = None
     frame_pkts = [None] * 128
@@ -92,6 +96,16 @@ def main():
             msg.header.stamp = rospy.Time.now()
             msg.format = 'h264'
             msg.data = frame
+            pub.publish(msg)
+            last_pub = time.time()
+            raw_only = False
+
+        # If reassembly never completes, fall back to publishing raw chunks
+        if raw_only and (time.time() - last_pub) > 1.0:
+            msg = CompressedImage()
+            msg.header.stamp = rospy.Time.now()
+            msg.format = 'h264'
+            msg.data = data
             pub.publish(msg)
 
 
