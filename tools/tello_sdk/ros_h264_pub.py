@@ -27,7 +27,7 @@ def main():
     parser.add_argument('--topic', default='/tello/image_raw/h264', help='ROS topic for H264 CompressedImage')
     parser.add_argument('--no-command', action='store_true', help='Do not send command/streamon')
     parser.add_argument('--no-streamon', action='store_true', help='Do not send streamon')
-    args = parser.parse_args()
+    args, _ = parser.parse_known_args()
 
     rospy.init_node('tello_h264_pub', anonymous=True)
     pub = rospy.Publisher(args.topic, CompressedImage, queue_size=10)
