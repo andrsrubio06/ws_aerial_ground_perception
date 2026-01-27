@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<launch>
+  <arg name="tello_ip" default="192.168.10.1" />
+  <arg name="video_port" default="11111" />
+  <arg name="topic" default="/tello/image_raw/h264" />
+
+  <!-- Does NOT send command/streamon (use if driver already handles SDK) -->
+  <node pkg="tello_sdk_tools" type="ros_h264_pub.py" name="tello_h264_pub" output="screen"
+        args="--tello-ip $(arg tello_ip) --video-port $(arg video_port) --topic $(arg topic) --no-command --no-streamon" />
+</launch>
