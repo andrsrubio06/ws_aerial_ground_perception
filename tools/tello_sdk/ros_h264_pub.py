@@ -34,16 +34,21 @@ def main():
 
     tello_addr = (args.tello_ip, args.tello_port)
 
-    cmd_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    cmd_sock.bind(('', args.local_cmd_port))
-    cmd_sock.settimeout(1.0)
+    cmd_sock = None
+    if not (args.no_command and args.no_streamon):
+        cmd_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        cmd_sock.bind(('', args.local_cmd_port))
+        cmd_sock.settimeout(1.0)
 
-    if not args.no_command:
-        resp = send_sdk(cmd_sock, tello_addr, 'command', wait=True)
-        rospy.loginfo('command resp: %s', resp)
-    if not args.no_streamon:
-        resp = send_sdk(cmd_sock, tello_addr, 'streamon', wait=True)
-        rospy.loginfo('streamon resp: %s', resp)
+        if not args.no_command:
+            resp = send_sdk(cmd_sock, tello_addr, 'command', wait=True)
+            rospy.loginfo('command resp: %s', resp)
+        if not args.no_streamon:
+            resp = send_sdk(cmd_sock, tello_addr, 'streamon', wait=True)
+            rospy.loginfo('streamon resp: %s', resp)
+
+    if cmd_sock is not None:
+        cmd_sock.close()
 
     vid_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     vid_sock.bind(('', args.video_port))
