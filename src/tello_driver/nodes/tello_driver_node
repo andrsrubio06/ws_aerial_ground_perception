@@ -14,6 +14,7 @@ import math
 import numpy as np
 import threading
 import time
+import socket
 from tellopy._internal import tello
 from tellopy._internal import error
 from tellopy._internal import protocol
@@ -81,6 +82,7 @@ class TelloNode(tello.Tello):
             rospy.get_param('~local_cmd_client_port', 8890))
         self.local_vid_server_port = int(
             rospy.get_param('~local_vid_server_port', 6038))
+        self.video_port = self.local_vid_server_port
         self.tello_ip = rospy.get_param('~tello_ip', '192.168.10.1')
         self.tello_cmd_server_port = int(
             rospy.get_param('~tello_cmd_server_port', 8889))
@@ -88,6 +90,12 @@ class TelloNode(tello.Tello):
             rospy.get_param('~connect_timeout_sec', 10.0))
         self.stream_h264_video = bool(
             rospy.get_param('~stream_h264_video', False))
+        self.sdk_streamon = bool(
+            rospy.get_param('~sdk_streamon', False))
+        self.sdk_streamon_timeout = float(
+            rospy.get_param('~sdk_streamon_timeout', 3.0))
+        self.sdk_streamon_retries = int(
+            rospy.get_param('~sdk_streamon_retries', 2))
         self.bridge = CvBridge()
         self.frame_thread = None
 
@@ -112,6 +120,8 @@ class TelloNode(tello.Tello):
             self.quit()
             return
         rospy.loginfo('Connected to drone')
+        if self.sdk_streamon:
+            self._sdk_streamon()
         rospy.on_shutdown(self.cb_shutdown)
 
         # Setup dynamic reconfigure
@@ -182,6 +192,28 @@ class TelloNode(tello.Tello):
 ###########################################END#####################################
 
         rospy.loginfo('Tello driver node ready')        
+
+    def _sdk_send(self, cmd):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(self.sdk_streamon_timeout)
+        try:
+            sock.sendto(cmd.encode('utf-8'), self.tello_addr)
+            data, _ = sock.recvfrom(1024)
+            rospy.loginfo('SDK %s resp: %s' % (cmd, data.decode(errors='ignore')))
+            return True
+        except socket.timeout:
+            rospy.logwarn('SDK %s timeout' % cmd)
+            return False
+        finally:
+            sock.close()
+
+    def _sdk_streamon(self):
+        for _ in range(self.sdk_streamon_retries):
+            if not self._sdk_send('command'):
+                continue
+            if self._sdk_send('streamon'):
+                return True
+        return False
 
 ###########################################BEGIN###################################
 
