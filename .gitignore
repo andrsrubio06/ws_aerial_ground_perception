@@ -62,3 +62,13 @@ tools/yolo_cpu/*.onnx
 tools/yolo_cpu/*.engine
 tools/yolo_cpu/*.tflite
 tools/yolo_cpu/*.csv
+dummie_prototype.md
+6038
+State::connected
+State::connecting
+State::quit
+timeout
+--ip
+--local-ip
+--seconds
+b\xccX\x00|\x88F\x00y\x00_\x7f
