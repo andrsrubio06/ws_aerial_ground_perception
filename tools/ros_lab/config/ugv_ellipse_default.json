@@ -1,0 +1,22 @@
+{
+  "rect_path": "tools/ros_lab/out/colab_rect.json",
+  "ugv_pose_topic": "/natnet_ros/ColabTurtle/pose",
+  "cmd_vel_topic": "/kobuki_node_KobukiNodelet/commands/velocity",
+
+  "direction": "random",
+  "random_seed": null,
+
+  "rate_hz": 20.0,
+  "waypoints": 240,
+  "lookahead_m": 0.35,
+
+  "v_lin": 0.12,
+  "v_lin_max": 0.20,
+  "omega_max": 0.9,
+  "k_heading": 2.0,
+
+  "yaw_offset_deg": 0.0,
+  "slowdown_cos": true,
+  "stop_if_no_pose_sec": 1.0
+}
+

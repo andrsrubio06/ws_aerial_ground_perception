@@ -71,6 +71,29 @@ python3 tools/ros_lab/geofence_stop.py \
   --uav-pose /natnet_ros/ColabTello/pose
 ```
 
+7) UGV ellipse follower (Kobuki)
+
+Default config file:
+
+```bash
+cat tools/ros_lab/config/ugv_ellipse_default.json
+```
+
+Run with config (direction is random 50/50 each run):
+
+```bash
+python3 tools/ros_lab/ugv_ellipse_follow.py \
+  --config tools/ros_lab/config/ugv_ellipse_default.json
+```
+
+If the rigid body yaw is flipped (robot drives wrong direction), try:
+
+```bash
+python3 tools/ros_lab/ugv_ellipse_follow.py \
+  --config tools/ros_lab/config/ugv_ellipse_default.json \
+  --yaw-offset-deg 180
+```
+
 ## Notes
 
 - These scripts do not assume fixed topic names: you pass them via CLI.
