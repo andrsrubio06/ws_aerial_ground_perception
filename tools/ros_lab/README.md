@@ -60,6 +60,17 @@ python3 tools/ros_lab/distance_monitor.py \
   --out tools/ros_lab/out/dist_colabobj.csv
 ```
 
+6) Safety kill-switch (geofence)
+
+If UGV or UAV goes outside the rectangle, stop Kobuki and land Tello:
+
+```bash
+python3 tools/ros_lab/geofence_stop.py \
+  --rect tools/ros_lab/out/colab_rect.json \
+  --ugv-pose /natnet_ros/ColabTurtle/pose \
+  --uav-pose /natnet_ros/ColabTello/pose
+```
+
 ## Notes
 
 - These scripts do not assume fixed topic names: you pass them via CLI.
