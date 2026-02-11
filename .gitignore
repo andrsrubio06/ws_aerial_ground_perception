@@ -69,5 +69,9 @@ tools/ros_lab/out/
 colab_rect.json
 
 # Weird accidental files from experiments / copy-paste
+6038
+timeout
 --ip
+--local-ip
+--seconds
 b\\x*

@@ -61,8 +61,26 @@ class Tello(object):
     LOG_ALL = logger.LOG_ALL
 
     def __init__(self, port=9000):
-        self.tello_addr = ('192.168.10.1', 8889)
+        self.tello_addr = (os.environ.get('TELLO_IP', '192.168.10.1'), 8889)
+        sdk_flag = os.environ.get('TELLO_SDK_STREAMON')
+        if sdk_flag is None:
+            self._sdk_streamon_enabled = (self.tello_addr[0] != '192.168.10.1')
+        else:
+            self._sdk_streamon_enabled = sdk_flag.lower() in ('1', 'true', 'yes', 'on')
+        bridge_flag = os.environ.get('TELLO_VIDEO_BRIDGE')
+        if bridge_flag is None:
+            self._bridge_enabled = self._sdk_streamon_enabled
+        else:
+            self._bridge_enabled = bridge_flag.lower() in ('1', 'true', 'yes', 'on')
+        self._sdk_streamon_sent = False
+        self._bridge_started = False
+        self._bridge_thread = None
+        self._bridge_stop = threading.Event()
+        self._sdk_local_ip = os.environ.get('TELLO_SDK_LOCAL_IP', '')
+        self._sdk_local_port = int(os.environ.get('TELLO_SDK_LOCAL_PORT', '0') or 0)
         self.debug = False
+        self._log_dst = os.environ.get('TELLO_LOG_DST', '')
+        self._log_dst_last = 0.0
         self.pkt_seq_num = 0x01e4
         self.port = port
         self.udpsize = 2000
@@ -199,6 +217,9 @@ class Tello(object):
     def quit(self):
         """Quit stops the internal threads."""
         log.info('quit')
+        if self._sdk_streamon_enabled and self._sdk_streamon_sent:
+            self._sdk_send('streamoff')
+        self._bridge_stop.set()
         self.__publish(event=self.__EVENT_QUIT_REQ)
 
     def get_alt_limit(self):
@@ -275,6 +296,75 @@ class Tello(object):
         pkt.fixup()
         return self.send_packet(pkt)
 
+    def _sdk_send(self, cmd, timeout=2.0):
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(timeout)
+            if self._sdk_local_ip:
+                sock.bind((self._sdk_local_ip, self._sdk_local_port))
+            sock.sendto(cmd.encode('utf-8'), self.tello_addr)
+            data, _ = sock.recvfrom(1024)
+            if data in (b'ok', b'OK'):
+                log.info("sdk %s -> %s" % (cmd, data))
+            else:
+                log.info("sdk %s -> non-OK response (ignored)" % cmd)
+            return True
+        except socket.timeout:
+            log.info("sdk %s -> no ack (ignored)" % cmd)
+            return True
+        except Exception as ex:
+            log.error("sdk %s -> %s" % (cmd, str(ex)))
+            return False
+        finally:
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+    def _maybe_sdk_streamon(self):
+        if not self._sdk_streamon_enabled or self._sdk_streamon_sent:
+            return
+        self._sdk_streamon_sent = True
+        self._sdk_send('command')
+        time.sleep(0.3)
+        self._sdk_send('streamon')
+
+    def _start_video_bridge(self, src_port=11111, dst_port=6038):
+        if self._bridge_started:
+            return
+        self._bridge_started = True
+
+        def _bridge():
+            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            sock.settimeout(1.0)
+            seq = 0
+            try:
+                sock.bind(('0.0.0.0', src_port))
+            except Exception as ex:
+                log.error('video bridge bind failed on %d: %s' % (src_port, str(ex)))
+                return
+            log.info('video bridge: udp %d -> %d' % (src_port, dst_port))
+            while not self._bridge_stop.is_set() and self.state != self.STATE_QUIT:
+                try:
+                    data, _ = sock.recvfrom(self.udpsize)
+                    # Prefix 2-byte sequence header so low-level parser stays in sync.
+                    header = bytes([ (seq >> 8) & 0xFF, seq & 0xFF ])
+                    seq = (seq + 1) & 0xFFFF
+                    sock.sendto(header + data, ('127.0.0.1', dst_port))
+                except socket.timeout:
+                    continue
+                except Exception as ex:
+                    log.error('video bridge error: %s' % str(ex))
+                    break
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+        self._bridge_thread = threading.Thread(target=_bridge)
+        self._bridge_thread.daemon = True
+        self._bridge_thread.start()
+
     def set_video_mode(self, zoom=False):
         """Tell the drone whether to capture 960x720 4:3 video, or 1280x720 16:9 zoomed video.
         4:3 has a wider field of view (both vertically and horizontally), 16:9 is crisper."""
@@ -285,11 +375,28 @@ class Tello(object):
 
     def start_video(self):
         """Start_video tells the drone to send start info (SPS/PPS) for video stream."""
-        log.info('start video (cmd=0x%02x seq=0x%04x)' % (VIDEO_START_CMD, self.pkt_seq_num))
+        if self._sdk_streamon_enabled:
+            log.info('start video (SDK streamon + bridge, low-level 0x%02x skipped)' %
+                     VIDEO_START_CMD)
+        else:
+            log.info('start video (cmd=0x%02x seq=0x%04x)' % (VIDEO_START_CMD, self.pkt_seq_num))
         self.video_enabled = True
+        if self._bridge_enabled:
+            self._start_video_bridge()
+        self._maybe_sdk_streamon()
         self.__send_exposure()
         self.__send_video_encoder_rate()
+        if self._sdk_streamon_enabled:
+            return True
         return self.__send_start_video()
+
+    def stop_video(self):
+        """Stop_video disables video and, if using SDK, sends streamoff."""
+        log.info('stop video')
+        self.video_enabled = False
+        if self._sdk_streamon_enabled and self._sdk_streamon_sent:
+            self._sdk_send('streamoff')
+            self._sdk_streamon_sent = False
 
     def set_exposure(self, level):
         """Set_exposure sets the drone camera exposure level. Valid levels are 0, 1, and 2."""
@@ -520,6 +627,11 @@ class Tello(object):
     def send_packet(self, pkt):
         """Send_packet is used to send a command packet to the drone."""
         try:
+            if self._log_dst:
+                now = time.time()
+                if now - self._log_dst_last > 1.0:
+                    log.info("send_packet -> %s" % (self.tello_addr,))
+                    self._log_dst_last = now
             cmd = pkt.get_buffer()
             self.sock.sendto(cmd, self.tello_addr)
             log.debug("send_packet: %s" % byte_to_hexstring(cmd))
@@ -738,8 +850,13 @@ class Tello(object):
                 self.__process_packet(data)
             except socket.timeout as ex:
                 if self.state == self.STATE_CONNECTED:
-                    log.error('recv: timeout')
-                self.__publish(event=self.__EVENT_TIMEOUT)
+                    if self._sdk_streamon_enabled:
+                        log.info('recv: timeout (ignored in SDK/bridge mode)')
+                    else:
+                        log.error('recv: timeout')
+                        self.__publish(event=self.__EVENT_TIMEOUT)
+                else:
+                    self.__publish(event=self.__EVENT_TIMEOUT)
             except Exception as ex:
                 log.error('recv: %s' % str(ex))
                 show_exception(ex)
@@ -751,7 +868,8 @@ class Tello(object):
         # Create a UDP socket
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         port = 6038
-        sock.bind(('', port))
+        sock.bind(('0.0.0.0', port))
+        log.info('video bind port = %d' % port)
         sock.settimeout(1.0)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 512 * 1024)
         log.info('video receive buffer size = %d' %
@@ -820,12 +938,16 @@ class Tello(object):
                     self.prev_video_data_time = now
                     self.video_data_loss = 0
 
-                    # keep sending start video command
-                    self.__send_start_video()
+                    # keep sending start video command (low-level only)
+                    if not self._sdk_streamon_enabled:
+                        self.__send_start_video()
 
             except socket.timeout as ex:
-                log.error('video recv: timeout')
-                self.start_video()
+                if self._sdk_streamon_enabled:
+                    log.info('video recv: timeout (ignored in SDK/bridge mode)')
+                else:
+                    log.error('video recv: timeout')
+                    self.start_video()
                 data = None
             except Exception as ex:
                 log.error('video recv: %s' % str(ex))
