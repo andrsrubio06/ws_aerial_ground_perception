@@ -1,0 +1,11 @@
+# Keep the dataset structure in git, but don't commit large data.
+images/
+labels/
+_tmp_frames/
+*.cache
+*.csv
+*.mp4
+*.avi
+*.mov
+*.mkv
+
