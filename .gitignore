@@ -63,3 +63,11 @@ tools/yolo_cpu/*.onnx
 tools/yolo_cpu/*.engine
 tools/yolo_cpu/*.tflite
 tools/yolo_cpu/*.csv
+
+# ros_lab outputs (local measurements / logs)
+tools/ros_lab/out/
+colab_rect.json
+
+# Weird accidental files from experiments / copy-paste
+--ip
+b\\x*

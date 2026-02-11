@@ -1,11 +1,13 @@
 # tools/ros_lab
 
-Small lab scripts I use to test ROS plumbing (OptiTrack/VRPN + Turtlebot + Tello).
+Quick ROS lab scripts I use to test the plumbing (OptiTrack + Turtlebot + Tello).
 
-What I use them for:
-- quickly find pose topics,
-- capture 4 corner points to define a simple workspace rectangle,
-- monitor distance between two rigid bodies and log a CSV.
+They help me:
+- find pose topics fast,
+- capture 4 corner points to define a workspace rectangle,
+- log distances between rigid bodies (CSV).
+
+Generated outputs should go to `tools/ros_lab/out/` (gitignored).
 
 ## Setup (every terminal)
 
@@ -14,39 +16,51 @@ source /opt/ros/noetic/setup.bash
 source ~/ws_aerial_ground_perception/devel/setup.bash
 ```
 
-## 1) List pose topics (OptiTrack / VRPN)
+## Typical workflow (OptiTrack via NatNet)
 
-With `roscore` and VRPN already running:
+1) `roscore` on the laptop:
 
 ```bash
-python3 tools/ros_lab/list_pose_topics.py
-python3 tools/ros_lab/list_pose_topics.py --filter vrpn
+roscore
 ```
 
-## 2) Capture a reference rectangle (4 corners)
+2) OptiTrack/NatNet (on the laptop):
 
-Physically place the Turtlebot at 4 corner positions and capture samples:
+```bash
+roslaunch natnet_ros_cpp natnet_ros.launch \
+  serverIP:=<MOTIVE_PC_IP> \
+  clientIP:=<THIS_PC_IP_ON_MOTIVE_NETWORK> \
+  serverType:=multicast
+```
+
+3) List pose topics:
+
+```bash
+python3 tools/ros_lab/list_pose_topics.py --filter natnet_ros
+```
+
+4) Capture rectangle corners (example: Turtlebot barycenter):
 
 ```bash
 python3 tools/ros_lab/capture_rectangle.py \
-  --topic /vrpn_client_node/TURTLEBOT/pose \
-  --out /tmp/tb_rect.json \
+  --topic /natnet_ros/ColabTurtle/pose \
+  --out tools/ros_lab/out/colab_rect.json \
+  --points 4 \
   --samples 30 \
   --margin 0.20
 ```
 
-This saves the raw samples + a simple axis-aligned bounding box (min/max).
-
-## 3) Monitor distance and save CSV
+5) Optional: log distance (ground-truth reference):
 
 ```bash
 python3 tools/ros_lab/distance_monitor.py \
-  --a /vrpn_client_node/TURTLEBOT/pose \
-  --b /vrpn_client_node/OBJECT/pose \
+  --a /natnet_ros/ColabTurtle/pose \
+  --b /natnet_ros/ColabObj/pose \
   --rate 10 \
-  --out /tmp/dist.csv
+  --out tools/ros_lab/out/dist_colabobj.csv
 ```
 
 ## Notes
 
 - These scripts do not assume fixed topic names: you pass them via CLI.
+- If you use VRPN instead of NatNet, `list_pose_topics.py` still works (PoseStamped/Odometry).
