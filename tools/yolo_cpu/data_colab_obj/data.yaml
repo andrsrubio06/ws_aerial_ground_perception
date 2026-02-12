@@ -1,6 +1,5 @@
-path: .
+path: tools/yolo_cpu/data_colab_obj
 train: images/train
 val: images/val
 nc: 1
 names: ['colab_obj']
-
